@@ -40,13 +40,9 @@ func (a *App) initSettings(ctx context.Context) {
 					a.initTray(ctx)
 					return
 				}
-				a.stopTray()
 				a.tray.Close()
 				a.tray = nil
 			})
-
-		case "polling-interval":
-			a.poller.SetInterval() <- a.getInterval()
 
 		case "taildrop-auto-save", "taildrop-auto-save-dir":
 			gutil.IdleAdd(func() {
@@ -124,9 +120,7 @@ func (a *App) promptControlServer(ctx context.Context, current string) {
 						a.win.Toast(locale.Get("Error setting control URL: %v", err))
 					}
 				})
-				return
 			}
-			<-a.poller.Poll()
 		}()
 	})
 }
@@ -139,7 +133,6 @@ func (a *App) showPreferences() {
 
 	dialog := NewPreferencesDialog()
 	a.settings.Bind("tray-icon", &dialog.UseTrayIconRow.Object, "active", gio.GSettingsBindDefaultValue)
-	a.settings.Bind("polling-interval", &dialog.PollingIntervalAdjustment.Object, "value", gio.GSettingsBindDefaultValue)
 	a.settings.Bind("taildrop-auto-save", &dialog.TaildropAutoSaveRow.Object, "active", gio.GSettingsBindDefaultValue)
 	bindStartAtLogin(dialog)
 
@@ -276,13 +269,6 @@ func (a *App) showAbout() {
 	}
 
 	dialog.Present(a.parent())
-}
-
-func (a *App) getInterval() time.Duration {
-	if a.settings == nil {
-		return 5 * time.Second
-	}
-	return time.Duration(a.settings.GetDouble("polling-interval") * float64(time.Second))
 }
 
 // exitNodeSelection returns how to pick an exit node when exit node

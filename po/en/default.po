@@ -106,6 +106,9 @@ msgstr "Enable exit node"
 msgid "Enabled"
 msgstr "Enabled"
 
+msgid "Enabled: %v"
+msgstr "Enabled: %v"
+
 msgid "Error setting control URL: %v"
 msgstr "Error setting control URL: %v"
 
@@ -115,11 +118,17 @@ msgstr "Exit Nodes"
 msgid "Exit node"
 msgstr "Exit node"
 
+msgid "Failed to delete file"
+msgstr "Failed to delete file"
+
 msgid "Failed to start login"
 msgstr "Failed to start login"
 
 msgid "Failed to toggle exit node"
 msgstr "Failed to toggle exit node"
+
+msgid "File saved. It will leave the incoming files the next time its account is active"
+msgstr "File saved. It will leave the incoming files the next time its account is active"
 
 msgid "Files"
 msgstr "Files"
@@ -141,9 +150,6 @@ msgstr "If enabled, an icon will be added to the system tray"
 
 msgid "If you delete this file, you will no longer be able to save it to your local machine."
 msgstr "If you delete this file, you will no longer be able to save it to your local machine."
-
-msgid "Interval, in seconds, at which to poll the Tailscale daemon"
-msgstr "Interval, in seconds, at which to poll the Tailscale daemon"
 
 msgid "Last handshake"
 msgstr "Last handshake"
@@ -199,6 +205,12 @@ msgstr "Not Connected"
 msgid "Not connected"
 msgstr "Not connected"
 
+msgid "Not deleted because the account changed"
+msgstr "Not deleted because the account changed"
+
+msgid "Not saved because the account changed"
+msgstr "Not saved because the account changed"
+
 msgid "Offline"
 msgstr "Offline"
 
@@ -216,9 +228,6 @@ msgstr "Opens in the tray when you log in"
 
 msgid "Options"
 msgstr "Options"
-
-msgid "Polling Interval"
-msgstr "Polling Interval"
 
 msgid "Port control protocol"
 msgstr "Port control protocol"
@@ -282,6 +291,9 @@ msgstr "Starting at login could not be changed"
 
 msgid "Switch account"
 msgstr "Switch account"
+
+msgid "Switching accounts"
+msgstr "Switching accounts"
 
 msgid "Taildrop"
 msgstr "Taildrop"

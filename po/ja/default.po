@@ -105,6 +105,9 @@ msgstr "出口ノードを有効にする"
 msgid "Enabled"
 msgstr "有効"
 
+msgid "Enabled: %v"
+msgstr "有効: %v"
+
 msgid "Error setting control URL: %v"
 msgstr "コントロールURLの設定エラー: %v"
 
@@ -113,6 +116,9 @@ msgstr "出口ノード"
 
 msgid "Exit node"
 msgstr "出口ノード"
+
+msgid "Failed to delete file"
+msgstr "ファイルを削除できませんでした"
 
 msgid "Failed to start login"
 msgstr "ログインの開始に失敗しました"
@@ -140,9 +146,6 @@ msgstr "有効にすると、システムトレイにアイコンが追加され
 
 msgid "If you delete this file, you will no longer be able to save it to your local machine."
 msgstr "このファイルを削除すると、ローカルマシンに保存できなくなります。"
-
-msgid "Interval, in seconds, at which to poll the Tailscale daemon"
-msgstr "Tailscaleデーモンをポーリングする間隔（秒）"
 
 msgid "Last handshake"
 msgstr "最後のハンドシェイク"
@@ -216,9 +219,6 @@ msgstr "ログイン時にトレイで起動します"
 msgid "Options"
 msgstr "オプション"
 
-msgid "Polling Interval"
-msgstr "ポーリング間隔"
-
 msgid "Port control protocol"
 msgstr "ポート制御プロトコル"
 
@@ -281,6 +281,9 @@ msgstr "ログイン時の起動を変更できませんでした"
 
 msgid "Switch account"
 msgstr "アカウントを切り替え"
+
+msgid "Switching accounts"
+msgstr "アカウントを切り替え中"
 
 msgid "Taildrop"
 msgstr "Taildrop"

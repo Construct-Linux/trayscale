@@ -23,7 +23,7 @@ To check one property alone, ignoring the known findings list:
 .agents/skills/verify-exit-node-selection/scripts/check-exit-node-selection --only TurningOnTurnsOn
 ```
 
-Output and counterexamples go to `.agents/skills/verify-exit-node-selection/out/`. CI runs the same command, then `scripts/run-harness-tests`, in the `exit node selection` job.
+Output and counterexamples go to `.agents/skills/verify-exit-node-selection/out/`.
 
 ## What it checks
 
@@ -111,13 +111,14 @@ Two ghost variables exist only to state properties. `lastUsed` is the last node 
 - `OffWhileWaiting` is a bound, not a code fact. With it FALSE, nothing turns exit node use off while Recommended has no node yet, and no netmap lands in the middle of a toggle that is turning it off with automatic selection still on. The main run has it TRUE. The known finding below needs it, so `PreviousIsLastUsed` is checked with it FALSE and expected to fail with it TRUE.
 - A page action is one step. Its pin and disable run on the main thread with automatic selection already off in between, so splitting them changes no outcome the properties see.
 - No LocalAPI call fails or times out. `ExitNodeIP` is never set.
+- `Click` reads exit node use from tailscaled's prefs at the moment of the click. The code reads it from the last status that reached Trayscale: the menu action's state, which `showIPN` sets from `ExitNodeActive`, and the tray's `getIPN`, which returns `Bus.Latest`. Either can lag tailscaled by the notifies `Bus.Run` hasn't published yet, and by a whole `tailscale up` or `down` while `Bus.SetRunning` holds publishing. A click in that window can ask for the state that is already in effect, which the model leaves out.
 
 ## Not covered
 
 - Two toggles at once, for example the tray and the menu.
 - Other Tailscale clients, the CLI, and admin exit node policy. Turning exit node use off elsewhere while Recommended is on makes Tailscale remember Recommended, and Previous can't undo that.
-- Profile switches, logins, tailscaled restarts, and a node leaving the netmap.
-- What the UI shows about the exit node. The model stops at tailscaled's prefs.
+- Exit node prefs across profile switches, logins, tailscaled restarts, and a node leaving the netmap. During a profile switch hold, `App.update` skips `showIPN`, so the menu's `use_exit_node` state still shows the old profile. How Trayscale loads and shows profiles across a switch is checked by `/verify-profiles-and-files`.
+- What the UI shows about the exit node, including the tray's `Exit node` notification, which reads prefs once more after a turn on to name the node. The model stops at tailscaled's prefs.
 - Picking a node on a page while Recommended has no node. tailscaled drops the pick and turns exit node use off. The model includes that step, but no property covers it.
 
 ## Regression tests
@@ -126,26 +127,29 @@ Two ghost variables exist only to state properties. `lastUsed` is the last node 
 
 ## Findings
 
-`PreviousIsLastUsed` fails when exit node use is turned off from Trayscale while Recommended has no node yet. Shortest path:
+`PreviousIsLastUsed` fails when exit node use is turned off from Trayscale while Recommended has no node yet. The shortest path TLC finds, 12 states, uses a last-used node from a page pick that overlaps a tray toggle (the tray's `OnExitToggle` runs `SetUseExitNode` in a goroutine, so a page click can land between its LocalAPI calls):
 
-1. With Recommended selected, turn exit node use on. Tailscale has nothing to recommend, so it waits on `auto:any`.
-2. Turn exit node use off. `pinAutoExitNode` reads `auto:any` and has no node to pin.
-3. A netmap arrives, and Tailscale starts using its recommended node X.
-4. `SetUseExitNodeEnabled(false)` runs and remembers `auto:any`, not X.
-5. Switch the preference to Previous and turn exit node use on. Tailscale turns Recommended back on.
-6. Another netmap moves the recommendation to Y, and `keepPreviousExitNode` pins Y instead of X.
+1. With Recommended selected, turn exit node use on from the tray. The call is still in flight.
+2. Switch the preference to Previous and pick node Y on a peer or Mullvad page, then turn that switch off, so Tailscale remembers Y.
+3. The tray toggle finishes: Recommended is on and waiting on `auto:any`, and Y stays the last node used.
+4. Turn `Advertise exit node` on (or otherwise call `DisableExitNode`) while Recommended is still waiting. That remembers `auto:any`, not Y.
+5. Turn exit node use on with Previous. Tailscale restores Recommended and waits again.
+6. A netmap recommends X, and `keepPreviousExitNode` pins X instead of Y.
 
-Turning off while waiting through the self page's `Advertise exit node` switch has the same effect. Fixing it needs Trayscale to record the last node it saw in use instead of relying on Tailscale's memory.
+A longer path, the one that needs the `OffWhileWaiting` bound and no overlapping page clicks, is the same root cause. With Recommended selected, turn exit node use on and off while nothing is recommended, so `pinAutoExitNode` has no node to pin. A netmap then starts using X while the disable is still in flight, and `SetUseExitNodeEnabled(false)` remembers `auto:any`, not X. Switching to Previous and turning exit node use on restores Recommended; another netmap moves the recommendation to Y, and `keepPreviousExitNode` pins Y instead of X.
+
+Fixing it needs Trayscale to record the last node it saw in use instead of relying on Tailscale's memory.
 
 ## Coverage
 
-Sync commit: `fe68ed678f14b29df73d1ea98935e2e3972ef263`
+Sync commit: `ea8b5b7`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 
 - `internal/tsutil/client.go`: `ExitNode`, `ParseExitNodeSelection`, `ExitNodeSelection.String`, `SetUseExitNode`, `DisableExitNode`, `pinAutoExitNode`, `useAutoExitNode`, `suggestExitNode`, `useSuggestedExitNode`, `keepPreviousExitNode`
 - `internal/tsutil/poller.go`: `IPNStatus.ExitNodeActive`
-- `internal/ui/app.go`: the `use_exit_node` action and `OnExitToggle`
+- `internal/tsutil/bus.go`: `Bus.Latest`, which the tray's `OnExitToggle` reads through `getIPN`
+- `internal/ui/app.go`: the `use_exit_node` action, `syncActions`, which enables it, and `OnExitToggle`
 - `internal/ui/settings.go`: the `ExitNodeSelectionRow` handler and `exitNodeSelection`
 - `internal/ui/preferences.ui`: `ExitNodeSelectionRow`
 - `internal/ui/peerpage.go`: the `Use as exit node` switch
