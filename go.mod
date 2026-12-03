@@ -12,7 +12,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/leonelquinteros/gotext v1.8.0
 	github.com/stretchr/testify v1.12.1
-	tailscale.com v1.106.0
+	tailscale.com v1.106.3
 )
 
 require (
@@ -281,7 +281,7 @@ require (
 	golang.zx2c4.com/wireguard/windows v1.1.1 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	gvisor.dev/gvisor v0.0.0-20261124041148-963211a35187 // indirect
+	gvisor.dev/gvisor v0.0.0-20261203064425-48794468a971 // indirect
 	honnef.co/go/tools v0.8.2 // indirect
 	k8s.io/client-go v0.37.2 // indirect
 	mvdan.cc/gofumpt v0.12.0 // indirect

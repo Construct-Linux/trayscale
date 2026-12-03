@@ -2,7 +2,7 @@ module deedles.dev/trayscale/verify/tsharness
 
 go 1.27.4
 
-require tailscale.com v1.106.0
+require tailscale.com v1.106.3
 
 require (
 	9fans.net/go v0.0.8-0.20250307142834-96bdba94b63f // indirect
@@ -97,6 +97,6 @@ require (
 	golang.org/x/tools v0.53.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	golang.zx2c4.com/wireguard/windows v1.1.1 // indirect
-	gvisor.dev/gvisor v0.0.0-20261124041148-963211a35187 // indirect
+	gvisor.dev/gvisor v0.0.0-20261203064425-48794468a971 // indirect
 	honnef.co/go/tools v0.8.2 // indirect
 )
