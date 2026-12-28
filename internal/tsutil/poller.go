@@ -85,6 +85,15 @@ func sameSelfNode(a, b tailcfg.NodeView) bool {
 	return a.ID() == b.ID() && a.StableID() == b.StableID() && a.User() == b.User()
 }
 
+// SameIdentity reports whether s and other describe the same local
+// node identity. It returns true if either status has no self node.
+func (s *IPNStatus) SameIdentity(other *IPNStatus) bool {
+	if s == nil || other == nil || !s.self.Valid() || !other.self.Valid() {
+		return true
+	}
+	return sameSelfNode(s.self, other.self)
+}
+
 func (s *IPNStatus) applyPeersChanged(peers []*tailcfg.Node) (added bool) {
 	s.ensurePeers()
 	for _, peer := range peers {
@@ -245,6 +254,11 @@ func (s *IPNStatus) OperatorIsCurrent() bool {
 func (s *IPNStatus) Self() (tailcfg.NodeView, bool) {
 	n := s.self
 	return n, n.Valid()
+}
+
+// SetSelf sets the local node on s.
+func (s *IPNStatus) SetSelf(self tailcfg.NodeView) {
+	s.self = self
 }
 
 func (s *IPNStatus) SelfAddr() netip.Addr {

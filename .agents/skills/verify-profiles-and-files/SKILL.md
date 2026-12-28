@@ -159,7 +159,7 @@ Tailscale's side, at `MODELED_TAILSCALE`:
 
 - `SwitchProfile` runs under `b.mu`. `resetForProfileChangeLocked` moves the Taildrop manager to the new login (`onChangeProfile`) and enters `NoState` before `startLocked`. So the switch, the new file directory, and the `NoState` notify are one step.
 - After a switch the bus reports `NoState`, `Starting`, and `Running`, about 250ms apart, with `WantRunning` set throughout (seen on tsharness with tailscaled v1.104.4).
-- Taildrop keeps one directory per login (`fileRoot`, `td:204`), so each profile has its own waiting files. `DeleteWaitingFile` sends `DELETE /localapi/v0/files/<name>` (`client/local/local.go:844-847`), which `serveFiles` passes to `ext.DeleteFile(name)` (`feature/taildrop/localapi.go:454`), which deletes in the current manager's directory (`td:330-332`). There is no delete for a given profile, so a check before it can't close the window.
+- Taildrop keeps one directory per login (`fileRoot`, `td:204`), so each profile has its own waiting files. `DeleteWaitingFile` sends `DELETE /localapi/v0/files/<name>` (`client/local/local.go:844-847`), which `serveFiles` passes to `ext.DeleteFile(name)` (`feature/taildrop/localapi.go:454`), which deletes in the current manager's directory (`td:332-334`). There is no delete for a given profile, so a check before it can't close the window.
 - `PutFile` renames the file into place and then wakes `AwaitWaitingFiles`, which answers at once whenever any file is waiting. A profile switch doesn't wake it, and its deadline passing answers an empty list. `Rename` keeps the sent name unless a different file already has it. The bus's `IncomingFiles` and `FilesWaiting` are deprecated, so `Files` doesn't follow them.
 - Nothing reports a waiting file taken by another client, or a profile that isn't current being added or deleted. `waitingFiles` returns names and sizes only (`apitype.WaitingFile`, `client/tailscale/apitype/apitype.go:54-57`), and doesn't say which profile the list came from. `ipn.Notify` carries no profile ID either, so `Files` reads `profiles/current` around the list.
 
@@ -209,19 +209,27 @@ Each finding lists the shortest path TLC found, in code terms. All of them come 
 
 **A switch between `Files.Delete`'s check and the delete still deletes the other profile's file** (`NoWrongDelete` in `switches`, `autosave`, and `returns`). The check reads A, another client switches to B, and `deleteWaitingFile` deletes B's file of the same name. The window is one LocalAPI round trip, milliseconds, for a delete by hand, a save, an auto-save, and a pending-delete retry alike. `NoUncheckedWrongDelete` holds, so no delete acts on a stale list for longer. The same path breaks `SavedFilesCleared` in `returns`: a save's delete that passed its check and then hit B leaves the saved file waiting in A, and nothing tells the code the delete went to B. With `MaxSwitches=1` the run never comes back to A, so that override passes trivially. The break tests of `SaveDefersDelete` and `RetriesPending` show the property catches a missing deferral or retry. LocalAPI has no delete for a given profile (Tailscale's side above), so this can't be closed.
 
-**The self page can show the previous profile's files after a switch** (`NoStaleFilesShown` in `switches`, `autosave`, and `returns`; `NoStaleFilesAfterHold` in `switches`). `Files` pushes A's list, another client switches to B, and the window opens or is open before the bus or `Files` catches up. The rows stay until `Files`' next list, a few milliseconds when the switch's state change resets it. Saving or deleting one of those rows now fails its profile check and shows a toast, so only the display window is left. `NoStaleFilesAfterHold` holds in `autosave` and in `switches` with `MaxSwitches=0`.
+**The self page can show the previous profile's files after a switch** (`NoStaleFilesShown` in `switches`, `autosave`, and `returns`; `NoStaleFilesAfterHold` in `switches`). `Files` pushes A's list, another client switches to B, and the window opens or is open before `Files` catches up. `showIPN` now clears `a.waiting` and the self-page rows when `IPNStatus.SameIdentity` detects a profile identity change (closing the coalesced-switch case where `NoState`/`Starting` were skipped) and `ProfileStatus` clears mismatched `a.waiting` on profile change, leaving only the brief window before `Files` pushes B's list or while a late in-flight `FileStatus` from A arrives before B's. Saving or deleting one of those rows fails its profile check and shows a toast, so only the display window is left. `NoStaleFilesAfterHold` holds in `autosave` and in `switches` with `MaxSwitches=0`.
 
 **Switching there and back within one check can tag the other profile's list** (`NoStrayFileNotice` and `NoWrongSave` in `returns`). `Files` reads A, another client switches to B, `waitingFiles` reads B's list, the client switches back to A, and the second read sees A again. The list is tagged A, so a new file in it is announced and a save writes B's file. Two switches inside one LocalAPI sequence take more than a few milliseconds of user action. Both hold with `MaxSwitches=1`.
 
 **A file sent again under the same name within `Interval` gets no notification** (`NoMissedFileNotice` in `files` and `switches`). `f2` is taken and sent again between two checks, so `push` sees the same name and size. LocalAPI gives only names and sizes, so the code can't tell it apart. The property holds with `Resends=FALSE`, including across a disconnect in `files` with `MaxToggles=2`.
 
+### Companion model (`model/ProfilesFilesAux.tla`)
+
+`scripts/check-profiles-and-files` also runs `model/ProfilesFilesAux.tla` (~6 seconds total across three parts), closing the gaps left outside `ProfilesAndFiles.tla`'s bounds:
+
+- **`backoff`**: `Profiles.fetchLoop` (`sources.go:77-163`) and `Files.filesRun` (`files.go:173-392`) retry backoff (`retryDelay` stopping at `maxRetries = 5`), `ErrNoTaildrop` passive wait, and `await` signal coalescing (`BackoffStops`, `NoFetchWithoutCause`, `NoTaildropWaits` — all PASS).
+- **`hold`**: Multiple consecutive `switchHold` holds (`switchhold.go:11-52`) with overlapping 5s `switchTimeout` timers capturing `gen` (`HoldOnlySwitching`, `StartOncePerHold`, `StaleTimerIgnored`, `ActiveMatchesHold` — all PASS).
+- **`dropdown`**: `MainWindow.updateProfiles` (`mainwindow.go`) with `updatingProfiles` re-entrancy guard, `gobj.List[profileEntry]` keyed by `ipn.ProfileID`, `GtkSignalListItemFactory`, `tsutil.ProfileLabels` disambiguation, and `metadata.Private` masking (`ListNeverSwitches`, `PickNeverSwitchesToCurrent`, `EachProfileListed`, `CurrentProfileSelected` — all PASS).
+
 ## Coverage
 
-Sync commit: `0da34f0`
+Sync commit: `5f34a54`
 
 Move the sync commit forward only after you confirm, at the new commit, that the model and the code facts still describe the code below. The script lists covered files changed since the sync commit. The repo squash merges, so after a PR that moved the sync commit merges, set it to the merge commit on `master`.
 
-- `internal/tsutil/sources.go`: `Profiles`, `profilesTriggers`, `kick`, `fetchLoop`, `await`
+- `internal/tsutil/sources.go`: `Profiles`, `profilesTriggers`, `kick`, `fetchLoop`, `await`, `retryDelay`, `maxRetries`
 - `internal/tsutil/files.go`: `Files` (`Open`, `Delete`, `checkProfile`), `filesResets`, `filesRun` (`run`, `check`, `next`, `drain`, `reset`, `online`, `push`, `remember`), `profileWaitingFiles`, `arrivedFiles`
 - `internal/tsutil/bus.go`: `Bus.Run`, `publish`, `latest`, `watchOnce`, `SetRunning`, `watchState.apply`, `fire`
 - `internal/tsutil/client.go`: `waitingFiles`, `getWaitingFile`, `deleteWaitingFile`, `currentProfile`, `getProfileStatus`, `switchProfile`

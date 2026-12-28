@@ -169,6 +169,7 @@ func (page *MullvadPage) Update(s tsutil.Status) bool {
 	var exitNodeCountryCode string
 	var exitLoc tailcfg.LocationView
 	nodesChanged := false
+	matchChanged := false
 	for id, peer := range status.Peers {
 		if !tsutil.IsMullvad(peer) {
 			continue
@@ -180,15 +181,33 @@ func (page *MullvadPage) Update(s tsutil.Status) bool {
 			row = page.getExitNodeRow(peer)
 			nodesChanged = true
 		} else if row.peer != peer {
-			row.peer = peer
-			info := peer.Hostinfo()
-			city := info.Location().City()
-			hostname := info.Hostname()
-			row.sortCity, row.sortState = splitCityState(city)
-			page.setNodeTitle(row, page.searching())
-			if row.hostname != hostname {
-				row.hostname = hostname
-				row.row.SetSubtitle(hostname)
+			if sameMullvadPeerMeta(row.peer, peer) {
+				row.peer = peer
+			} else {
+				row.peer = peer
+				info := peer.Hostinfo()
+				loc := info.Location()
+				city := loc.City()
+				hostname := info.Hostname()
+				moved := false
+				if country := loc.CountryCode(); row.country != country {
+					page.moveNodeRow(row, loc)
+					moved = true
+				}
+				oldSortCity, oldSortState := row.sortCity, row.sortState
+				row.sortCity, row.sortState = splitCityState(city)
+				hostChanged := row.hostname != hostname
+				if hostChanged {
+					row.hostname = hostname
+					row.row.SetSubtitle(hostname)
+				}
+				oldTitle, oldScore, oldMatch := row.title, row.score, row.match
+				if wasMatch := row.match; page.searchNode(row) != wasMatch {
+					matchChanged = true
+				}
+				if moved || hostChanged || row.sortCity != oldSortCity || row.sortState != oldSortState || row.title != oldTitle || row.score != oldScore || row.match != oldMatch {
+					row.row.Changed()
+				}
 			}
 		}
 		row.seen = gen
@@ -237,31 +256,21 @@ func (page *MullvadPage) Update(s tsutil.Status) bool {
 		}
 	}
 
-	if nodesChanged {
+	if nodesChanged || matchChanged {
 		page.applySearch()
 	}
 	return true
 }
 
 func (page *MullvadPage) applySearch() {
-	searching := page.searching()
 	anyMatch := false
 	for _, node := range page.exitNodes {
-		match := true
-		score := 0
-		if searching {
-			score, match = peersearch.ScoreFields(mullvadSearchFields(node.peer), page.searchTokens)
-		}
-		node.score = score
-		node.match = match
-		if match {
+		if page.searchNode(node) {
 			anyMatch = true
 		}
-		page.setNodeTitle(node, searching)
-		page.setNodeFlat(node, searching)
 	}
 
-	empty := searching && !anyMatch
+	empty := page.searching() && !anyMatch
 	if page.empty != empty {
 		page.empty = empty
 		page.LocationList.SetVisible(!empty)
@@ -272,6 +281,22 @@ func (page *MullvadPage) applySearch() {
 	}
 	page.LocationList.InvalidateFilter()
 	page.LocationList.InvalidateSort()
+}
+
+// searchNode scores node against the current search, then titles and
+// places its row to match. It reports whether node matches.
+func (page *MullvadPage) searchNode(node *mullvadExitNodeRow) bool {
+	searching := page.searching()
+	match := true
+	score := 0
+	if searching {
+		score, match = peersearch.ScoreFields(mullvadSearchFields(node.peer), page.searchTokens)
+	}
+	node.score = score
+	node.match = match
+	page.setNodeTitle(node, searching)
+	page.setNodeFlat(node, searching)
+	return match
 }
 
 // expanderRevealDelay is long enough for an AdwExpanderRow's reveal
@@ -290,9 +315,13 @@ func (page *MullvadPage) Reveal(id tailcfg.StableNodeID) {
 		page.setQuery("")
 	}
 	focus := func() {
-		if page.exitNodes[id] == node {
-			node.row.GrabFocus()
+		if page.exitNodes[id] != node || page.searching() {
+			return
 		}
+		if loc := page.locations[node.country]; loc == nil || !loc.GetExpanded() {
+			return
+		}
+		node.row.GrabFocus()
 	}
 	if loc := page.locations[node.country]; loc != nil && !node.flat && !loc.GetExpanded() {
 		loc.SetExpanded(true)
@@ -348,13 +377,34 @@ func (page *MullvadPage) removeNodeRow(node *mullvadExitNodeRow) {
 		loc.Remove(&node.row.Widget)
 	}
 	node.row.Unref()
-	if page.countryHasNodes(node.country) {
+	page.removeEmptyLocation(node.country)
+}
+
+// moveNodeRow moves node from its country's expander to the one for
+// loc's country.
+func (page *MullvadPage) moveNodeRow(node *mullvadExitNodeRow, loc tailcfg.LocationView) {
+	old := node.country
+	if oldRow := page.locations[old]; oldRow != nil && !node.flat {
+		oldRow.Remove(&node.row.Widget)
+	}
+	node.country = loc.CountryCode()
+	locRow := page.getLocationRow(loc)
+	if !node.flat {
+		locRow.AddRow(&node.row.Widget)
+	}
+	page.removeEmptyLocation(old)
+}
+
+// removeEmptyLocation removes the expander for the country with the
+// given code if no node is in that country.
+func (page *MullvadPage) removeEmptyLocation(code string) {
+	if page.countryHasNodes(code) {
 		return
 	}
-	if loc := page.locations[node.country]; loc != nil {
-		delete(page.locations, node.country)
+	if loc := page.locations[code]; loc != nil {
+		delete(page.locations, code)
 		delete(page.locsByPtr, loc.GoPointer())
-		if page.activeCountry == node.country {
+		if page.activeCountry == code {
 			page.activeCountry = ""
 		}
 		page.LocationList.Remove(&loc.Widget)
@@ -369,6 +419,44 @@ func (page *MullvadPage) countryHasNodes(code string) bool {
 		}
 	}
 	return false
+}
+
+// sameMullvadPeerMeta reports whether a and b have the same display,
+// grouping, sorting, and search metadata used by MullvadPage.
+func sameMullvadPeerMeta(a, b tailcfg.NodeView) bool {
+	if a == b {
+		return true
+	}
+	if a.Name() != b.Name() {
+		return false
+	}
+	ha, hb := a.Hostinfo(), b.Hostinfo()
+	if ha == hb {
+		return true
+	}
+	if ha.Valid() != hb.Valid() {
+		return false
+	}
+	if !ha.Valid() {
+		return true
+	}
+	if ha.Hostname() != hb.Hostname() {
+		return false
+	}
+	la, lb := ha.Location(), hb.Location()
+	if la == lb {
+		return true
+	}
+	if la.Valid() != lb.Valid() {
+		return false
+	}
+	if !la.Valid() {
+		return true
+	}
+	return la.CountryCode() == lb.CountryCode() &&
+		la.Country() == lb.Country() &&
+		la.CityCode() == lb.CityCode() &&
+		la.City() == lb.City()
 }
 
 func mullvadSearchFields(peer tailcfg.NodeView) iter.Seq[string] {

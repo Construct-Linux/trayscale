@@ -30,6 +30,7 @@ CONSTANTS
   SetRunningResendsOnFail, \* bus: SetRunning queues resend when run returns an error
   WatchSendsNoState,       \* bus: watch publishes a synthetic NoState after the connection drops
   FilesGatedOnline,        \* files: Files only pushes when Bus.latest is online
+  OfflineIgnoresFiles,     \* app: FileStatus case returns if !a.online (FALSE on master!)
   AtomicUI                 \* chart only: apply UI updates in the same step as publish
 
 STATES == {"NoState", "NeedsLogin", "Stopped", "Running"}
@@ -37,7 +38,7 @@ STATES == {"NoState", "NeedsLogin", "Stopped", "Running"}
 VARIABLES
   daemonUp,     \* tailscaled is reachable
   dState,       \* tailscaled's IPN state, when daemonUp
-  dBrowse,      \* tailscaled has a valid auth URL (ll:5021-5027)
+  dBrowse,      \* tailscaled has a valid auth URL (ll:5027-5033)
   busConn,      \* watchOnce has a live bus connection (bus:165)
   pending,      \* status waiting to be published, or [ok |-> FALSE]
   holds,        \* SetRunning hold count (bus:86, bus:109-110)
@@ -48,6 +49,7 @@ VARIABLES
   engine,       \* App.engine is set (app:53)
   winEngine,    \* MainWindow.engine is set (win:73, win:312)
   waiting,      \* App.waiting is set (app:58)
+  fileReady,    \* files: passed online()/drain() check, about to call r.push() (files:198-215)
   appState,     \* last IPN state shown by showIPN
   switchOn,     \* the window's status switch (win:354-358)
   needsAuthUI,  \* OfflinePage.NeedsAuthGroup (off:39)
@@ -57,7 +59,7 @@ VARIABLES
   runFail,      \* this SetRunning call returns an error
   loginPc,      \* idle, started, waiting, opened, failed
   nextReady,    \* a status was published after Next subscribed (bus:259-272)
-  awaitingURL,  \* StartLogin asked control for an auth URL (ll:5041)
+  awaitingURL,  \* StartLogin asked control for an auth URL (ll:5047)
   sawURL,       \* this login attempt's URL was published
   opened,       \* this login attempt opened the URL
   lastUpAuth,   \* the last "go up" attempt saw NeedsLogin
@@ -69,7 +71,7 @@ VARIABLES
 
 vars == <<
   daemonUp, dState, dBrowse, busConn, pending, holds, resend, latest,
-  mainQ, online, engine, winEngine, waiting, appState, switchOn,
+  mainQ, online, engine, winEngine, waiting, fileReady, appState, switchOn,
   needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
   awaitingURL, sawURL, opened, lastUpAuth, lastUpRan, lastUpPrompt,
   lastUpDone, downNoted, budget
@@ -97,6 +99,7 @@ Init ==
   /\ engine = FALSE
   /\ winEngine = FALSE
   /\ waiting = FALSE
+  /\ fileReady = FALSE
   /\ appState = dState
   /\ switchOn = OnlineOf(dState)
   /\ needsAuthUI = NeedsAuthOf(dState)
@@ -153,7 +156,7 @@ BusPublishes ==
           /\ UNCHANGED mainQ
      ELSE /\ mainQ' = Append(mainQ, [kind |-> "ipn", state |-> pending.state, browse |-> pending.browse])
           /\ UNCHANGED <<online, engine, winEngine, waiting, appState, switchOn, needsAuthUI>>
-  /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, holds, resend, prompt,
+  /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, holds, resend, fileReady, prompt,
                  runPc, runUp, runFail, loginPc, awaitingURL, opened,
                  lastUpAuth, lastUpRan, lastUpPrompt, lastUpDone, downNoted, budget>>
 
@@ -170,7 +173,7 @@ BusResends ==
      ELSE /\ mainQ' = Append(mainQ, [kind |-> "ipn", state |-> latest.state, browse |-> latest.browse])
           /\ UNCHANGED <<online, engine, winEngine, waiting, appState, switchOn, needsAuthUI>>
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds, latest,
-                 prompt, runPc, runUp, runFail, loginPc, nextReady,
+                 fileReady, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
 
@@ -183,20 +186,20 @@ AppUpdates ==
        /\ \/ /\ ev.kind = "ipn"
              /\ ShowIPN(ev)
              /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds,
-                            resend, latest, prompt, runPc, runUp, runFail, loginPc,
+                            resend, latest, fileReady, prompt, runPc, runUp, runFail, loginPc,
                             nextReady, awaitingURL, sawURL, opened, lastUpAuth,
                             lastUpRan, lastUpPrompt, lastUpDone, downNoted, budget>>
           \/ /\ ev.kind = "engine"
              /\ ApplyEngine
              /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds,
-                            resend, latest, online, waiting, appState, switchOn,
+                            resend, latest, online, waiting, fileReady, appState, switchOn,
                             needsAuthUI, prompt, runPc, runUp, runFail, loginPc,
                             nextReady, awaitingURL, sawURL, opened, lastUpAuth,
                             lastUpRan, lastUpPrompt, lastUpDone, downNoted, budget>>
           \/ /\ ev.kind = "files"
-             /\ waiting' = TRUE
+             /\ waiting' = IF OfflineIgnoresFiles /\ ~online THEN waiting ELSE TRUE
              /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds,
-                            resend, latest, online, engine, winEngine, appState,
+                            resend, latest, online, engine, winEngine, fileReady, appState,
                             switchOn, needsAuthUI, prompt, runPc, runUp, runFail,
                             loginPc, nextReady, awaitingURL, sawURL, opened,
                             lastUpAuth, lastUpRan, lastUpPrompt, lastUpDone,
@@ -233,7 +236,7 @@ UserToggles ==
           /\ budget' = [budget EXCEPT !.toggles = @ + 1]
           /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds,
                          resend, latest, mainQ, online, engine, winEngine,
-                         waiting, appState, needsAuthUI, runPc, runUp, runFail,
+                         waiting, fileReady, appState, needsAuthUI, runPc, runUp, runFail,
                          loginPc, nextReady, awaitingURL, sawURL, opened, downNoted>>
        \/ /\ ~(up /\ NeedsAuthOf(latest.state) /\ NeedsAuthPrompts)
           /\ switchOn' = up
@@ -244,7 +247,7 @@ UserToggles ==
                 /\ StartHold(up, TRUE)
                 /\ budget' = [budget EXCEPT !.toggles = @ + 1, !.fails = @ + 1]
           /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, resend,
-                         latest, mainQ, online, engine, winEngine, waiting,
+                         latest, mainQ, online, engine, winEngine, waiting, fileReady,
                          appState, needsAuthUI, prompt, loginPc, nextReady,
                          awaitingURL, sawURL, opened, downNoted>>
 
@@ -262,7 +265,7 @@ SetRunningFinishes ==
   /\ holds' = 0
   /\ runPc' = "releasing"
   /\ UNCHANGED <<daemonUp, busConn, resend, latest, mainQ, online, engine,
-                 winEngine, waiting, appState, switchOn, needsAuthUI, prompt,
+                 winEngine, waiting, fileReady, appState, switchOn, needsAuthUI, prompt,
                  runUp, runFail, loginPc, nextReady, awaitingURL, sawURL, opened,
                  lastUpAuth, lastUpRan, lastUpPrompt, lastUpDone, downNoted, budget>>
 
@@ -273,16 +276,16 @@ SetRunningQueuesResend ==
   /\ lastUpDone' = TRUE
   /\ resend' = (resend \/ (runFail /\ SetRunningResendsOnFail))
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds, latest,
-                 mainQ, online, engine, winEngine, waiting, appState, switchOn,
+                 mainQ, online, engine, winEngine, waiting, fileReady, appState, switchOn,
                  needsAuthUI, prompt, runUp, runFail, loginPc, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, downNoted, budget>>
 
 \* ---------------- Login ----------------
 
-\* StartLoginInteractive (ll:5012-5043, tc:466-467, lapi:1071). When a valid
+\* StartLoginInteractive (ll:5018-5049, tc:466-467, lapi:1071). When a valid
 \* auth URL already exists, popBrowserAuthNowLocked sends BrowseToURL under
-\* b.mu before the RPC returns (ll:5038-5039, ll:4664-4677).
+\* b.mu before the RPC returns (ll:5044-5045, ll:4670-4683).
 PopOrRequestURL ==
   IF dBrowse
   THEN /\ awaitingURL' = FALSE
@@ -309,7 +312,7 @@ LoginStarts ==
   /\ ~prompt
   /\ BeginLogin
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, holds, resend, latest,
-                 mainQ, online, engine, winEngine, waiting, appState, switchOn,
+                 mainQ, online, engine, winEngine, waiting, fileReady, appState, switchOn,
                  needsAuthUI, prompt, runPc, runUp, runFail, lastUpAuth,
                  lastUpRan, lastUpPrompt, lastUpDone, downNoted>>
 
@@ -319,7 +322,7 @@ UserConfirmsLogin ==
   /\ prompt' = FALSE
   /\ BeginLogin
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, holds, resend, latest,
-                 mainQ, online, engine, winEngine, waiting, appState, switchOn,
+                 mainQ, online, engine, winEngine, waiting, fileReady, appState, switchOn,
                  needsAuthUI, runPc, runUp, runFail, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted>>
 
@@ -327,7 +330,7 @@ UserCancelsLogin ==
   /\ prompt
   /\ prompt' = FALSE
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds, resend,
-                 latest, mainQ, online, engine, winEngine, waiting, appState,
+                 latest, mainQ, online, engine, winEngine, waiting, fileReady, appState,
                  switchOn, needsAuthUI, runPc, runUp, runFail, loginPc, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
@@ -339,7 +342,7 @@ LoginSubscribes ==
   /\ loginPc' = "waiting"
   /\ nextReady' = FALSE
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds, resend,
-                 latest, mainQ, online, engine, winEngine, waiting, appState,
+                 latest, mainQ, online, engine, winEngine, waiting, fileReady, appState,
                  switchOn, needsAuthUI, prompt, runPc, runUp, runFail,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
@@ -357,7 +360,7 @@ LoginSeesStatus ==
      ELSE /\ loginPc' = "waiting"
           /\ UNCHANGED opened
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds, resend,
-                 latest, mainQ, online, engine, winEngine, waiting, appState,
+                 latest, mainQ, online, engine, winEngine, waiting, fileReady, appState,
                  switchOn, needsAuthUI, prompt, runPc, runUp, runFail,
                  awaitingURL, sawURL, lastUpAuth, lastUpRan, lastUpPrompt,
                  lastUpDone, downNoted, budget>>
@@ -371,12 +374,12 @@ LoginTimesOut ==
   /\ ~awaitingURL
   /\ loginPc' = "failed"
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds, resend,
-                 latest, mainQ, online, engine, winEngine, waiting, appState,
+                 latest, mainQ, online, engine, winEngine, waiting, fileReady, appState,
                  switchOn, needsAuthUI, prompt, runPc, runUp, runFail, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
 
-\* ll:5041: control returns an auth URL after cc.Login.
+\* ll:5047: control returns an auth URL after cc.Login.
 DaemonOffersURL ==
   /\ awaitingURL
   /\ daemonUp
@@ -385,12 +388,12 @@ DaemonOffersURL ==
   /\ awaitingURL' = FALSE
   /\ pending' = St(dState, TRUE)
   /\ UNCHANGED <<daemonUp, dState, busConn, holds, resend, latest, mainQ,
-                 online, engine, winEngine, waiting, appState, switchOn,
+                 online, engine, winEngine, waiting, fileReady, appState, switchOn,
                  needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  sawURL, opened, lastUpAuth, lastUpRan, lastUpPrompt,
                  lastUpDone, downNoted, budget>>
 
-\* ll:1954-1957, ll:7278-7284: control says this node was deleted while
+\* ll:1960-1963, ll:7307-7313: control says this node was deleted while
 \* Tailscale wants to run, and tailscaled moves from Running to NeedsLogin
 \* (new in v1.106.0) and notifies its state. Modeled only while SetRunning
 \* and login are idle, like a drop.
@@ -407,7 +410,7 @@ ControlRemovesNode ==
   /\ pending' = St("NeedsLogin", FALSE)
   /\ budget' = [budget EXCEPT !.removals = @ + 1]
   /\ UNCHANGED <<daemonUp, busConn, holds, resend, latest, mainQ,
-                 online, engine, winEngine, waiting, appState, switchOn,
+                 online, engine, winEngine, waiting, fileReady, appState, switchOn,
                  needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan, lastUpPrompt,
                  lastUpDone, downNoted>>
@@ -428,7 +431,7 @@ DaemonDrops ==
   /\ awaitingURL' = FALSE
   /\ budget' = [budget EXCEPT !.drops = @ + 1]
   /\ UNCHANGED <<dState, dBrowse, pending, holds, resend, latest, mainQ,
-                 online, engine, winEngine, waiting, appState, switchOn,
+                 online, engine, winEngine, waiting, fileReady, appState, switchOn,
                  needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  sawURL, opened, lastUpAuth, lastUpRan, lastUpPrompt, lastUpDone>>
 
@@ -440,7 +443,7 @@ WatchReportsDown ==
   /\ downNoted' = TRUE
   /\ pending' = IF WatchSendsNoState THEN St("NoState", FALSE) ELSE pending
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, holds, resend, latest,
-                 mainQ, online, engine, winEngine, waiting, appState, switchOn,
+                 mainQ, online, engine, winEngine, waiting, fileReady, appState, switchOn,
                  needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, budget>>
@@ -450,7 +453,7 @@ DaemonReturns ==
   /\ downNoted
   /\ daemonUp' = TRUE
   /\ UNCHANGED <<dState, dBrowse, busConn, pending, holds, resend, latest,
-                 mainQ, online, engine, winEngine, waiting, appState, switchOn,
+                 mainQ, online, engine, winEngine, waiting, fileReady, appState, switchOn,
                  needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
@@ -463,7 +466,7 @@ WatchReconnects ==
   /\ busConn' = TRUE
   /\ pending' = St(dState, dBrowse)
   /\ UNCHANGED <<daemonUp, dState, dBrowse, holds, resend, latest, mainQ,
-                 online, engine, winEngine, waiting, appState, switchOn,
+                 online, engine, winEngine, waiting, fileReady, appState, switchOn,
                  needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted, budget>>
@@ -481,19 +484,31 @@ EngineArrives ==
      ELSE /\ mainQ' = Append(mainQ, [kind |-> "engine"])
           /\ UNCHANGED <<engine, winEngine>>
   /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds, resend,
-                 latest, online, waiting, appState, switchOn,
+                 latest, online, waiting, fileReady, appState, switchOn,
                  needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
                  lastUpPrompt, lastUpDone, downNoted>>
 
-\* files:357-388: Files pushes only while Bus.latest is online.
-FileArrives ==
+\* files:198-215, 357-388: Files checks online()/drain() on its own goroutine,
+\* then calls r.push() -> gutil.IdleAdd with no lock against Bus.publish.
+FilesChecksOnline ==
   /\ busConn
+  /\ ~fileReady
   /\ (~FilesGatedOnline \/ (latest.ok /\ OnlineOf(latest.state)))
   /\ budget.files < MaxFiles
   /\ budget' = [budget EXCEPT !.files = @ + 1]
+  /\ fileReady' = TRUE
+  /\ UNCHANGED <<daemonUp, dState, dBrowse, busConn, pending, holds, resend,
+                 latest, mainQ, online, engine, winEngine, waiting, appState, switchOn,
+                 needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
+                 awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
+                 lastUpPrompt, lastUpDone, downNoted>>
+
+FilesPushes ==
+  /\ fileReady
+  /\ fileReady' = FALSE
   /\ IF AtomicUI
-     THEN /\ waiting' = TRUE
+     THEN /\ waiting' = IF OfflineIgnoresFiles /\ ~online THEN waiting ELSE TRUE
           /\ UNCHANGED mainQ
      ELSE /\ mainQ' = Append(mainQ, [kind |-> "files"])
           /\ UNCHANGED waiting
@@ -501,7 +516,7 @@ FileArrives ==
                  latest, online, engine, winEngine, appState, switchOn,
                  needsAuthUI, prompt, runPc, runUp, runFail, loginPc, nextReady,
                  awaitingURL, sawURL, opened, lastUpAuth, lastUpRan,
-                 lastUpPrompt, lastUpDone, downNoted>>
+                 lastUpPrompt, lastUpDone, downNoted, budget>>
 
 \* ---------------- Next ----------------
 
@@ -511,6 +526,7 @@ Settled ==
   /\ ~prompt
   /\ ~pending.ok
   /\ ~resend
+  /\ ~fileReady
   /\ mainQ = <<>>
   /\ holds = 0
   /\ downNoted
@@ -540,7 +556,8 @@ Next ==
   \/ DaemonReturns
   \/ WatchReconnects
   \/ EngineArrives
-  \/ FileArrives
+  \/ FilesChecksOnline
+  \/ FilesPushes
   \/ Idle
 
 Spec == Init /\ [][Next]_vars
@@ -563,6 +580,7 @@ TypeOK ==
   /\ engine \in BOOLEAN
   /\ winEngine \in BOOLEAN
   /\ waiting \in BOOLEAN
+  /\ fileReady \in BOOLEAN
   /\ appState \in STATES
   /\ switchOn \in BOOLEAN
   /\ needsAuthUI \in BOOLEAN
